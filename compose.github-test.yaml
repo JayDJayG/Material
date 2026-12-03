@@ -1,0 +1,58 @@
+name: material-github
+
+services:
+  gateway:
+    network_mode: !reset null
+    ports: ["127.0.0.1::18787"]
+    environment:
+      MATERIAL_GITHUB_REPO: ${MATERIAL_GITHUB_REPO:?set the GitHub owner/repo}
+      MATERIAL_GITHUB_REPO_ID: ${MATERIAL_GITHUB_REPO_ID:?set the numeric repository ID}
+
+  relay:
+    build:
+      context: .
+      target: agent
+      additional_contexts: {atomik: "${ATOMIK_PATH:-../Atomik}"}
+    command: [github-relay]
+    network_mode: service:gateway
+    depends_on:
+      gateway: {condition: service_healthy, restart: true}
+    read_only: true
+    cap_drop: [ALL]
+    init: true
+    mem_limit: 32m
+    security_opt: [no-new-privileges:true]
+
+  dispatcher:
+    build:
+      context: ${SUPERCRITICAL_PATH:-../Supercritical}/tests/fixtures
+      additional_contexts: {runtime: "service:agent"}
+      dockerfile_inline: |
+        FROM rust:1.99-alpine AS fixture
+        WORKDIR /pi
+        COPY node.rs /node.rs
+        RUN rustc --edition=2024 -O /node.rs -o node && touch cli.js pi-calls \
+          && echo '{"name":"@earendil-works/pi-coding-agent","version":"1.3.0","bin":{"pi":"cli.js"}}' > package.json \
+          && echo '{"status":"insufficient_evidence","next_check":"compare_error_rates"}' > pi-reply.json
+        FROM runtime
+        COPY --from=fixture --chown=65532:65532 /pi /pi
+    entrypoint: [/supercritical]
+    command: [dispatch]
+    depends_on: [agent]
+    network_mode: none
+    init: true
+    stop_signal: SIGINT
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 64m
+    tmpfs: ["/tmp:mode=1777,size=8m"]
+    volumes: [data:/data, test-pi:/pi]
+    environment:
+      SUPERCRITICAL_DB_PATH: /data/intake.db
+      SUPERCRITICAL_PI_PACKAGE: /pi
+      PATH: /pi
+      CEREBRAS_API_KEY: SYNTHETIC_KEY
+
+volumes:
+  test-pi:

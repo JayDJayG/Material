@@ -1,0 +1,64 @@
+name: material
+
+x-runtime: &runtime
+  restart: unless-stopped
+  # Forward signals even for workers with no PID 1 handler; Atomik handles SIGINT.
+  init: true
+  stop_signal: SIGINT
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 32
+  mem_limit: 64m
+  logging:
+    options: {max-size: "1m", max-file: "2"}
+
+x-build: &build
+  context: .
+  additional_contexts:
+    atomik: ${ATOMIK_PATH:-../Atomik}
+
+services:
+  gateway:
+    <<: *runtime
+    build: {<<: *build, target: gateway}
+    network_mode: none
+    environment: {TOKIO_WORKER_THREADS: "1"}
+    volumes: [registry:/registry, grant:/grant]
+    healthcheck:
+      test: ["CMD", "/material", "health", "gateway"]
+      interval: 30s
+      start_period: 10s
+      start_interval: 1s
+      timeout: 3s
+      retries: 3
+
+  broker:
+    <<: *runtime
+    build: {<<: *build, target: gateway}
+    command: ["broker"]
+    environment: {TOKIO_WORKER_THREADS: "1"}
+    network_mode: service:gateway
+    volumes: [registry:/registry]
+    depends_on:
+      gateway: {condition: service_healthy, restart: true}
+    healthcheck:
+      test: ["CMD", "/material", "health", "broker"]
+      interval: 30s
+      start_period: 10s
+      start_interval: 1s
+      timeout: 3s
+      retries: 3
+
+  agent:
+    <<: *runtime
+    build: {<<: *build, target: agent}
+    network_mode: service:gateway
+    volumes: [grant:/grant:ro, data:/data]
+    depends_on:
+      broker: {condition: service_healthy, restart: true}
+
+volumes:
+  registry:
+  grant:
+  data:

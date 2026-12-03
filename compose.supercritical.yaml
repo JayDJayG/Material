@@ -1,0 +1,9 @@
+name: material-sc
+services:
+  agent:
+    build:
+      target: supercritical
+      additional_contexts:
+        sc: ${SUPERCRITICAL_PATH:-../Supercritical}
+    environment:
+      SUPERCRITICAL_DB_PATH: /data/intake.db

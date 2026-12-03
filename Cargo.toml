@@ -1,0 +1,19 @@
+[package]
+name = "material"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+anyhow = "1"
+atomik-core = { path = "../Atomik/crates/core" }
+atomik-worker = { path = "../Atomik/crates/worker" }
+hex = "0.4"
+hmac = "0.12"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "time"] }
+ureq = { version = "3", default-features = false }

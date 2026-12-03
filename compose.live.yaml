@@ -1,0 +1,92 @@
+# Real inference and issue comments. Apply after compose.github-test.yaml.
+name: material-live
+
+x-hardening: &hardening
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging:
+    options: {max-size: "1m", max-file: "2"}
+
+x-contexts: &contexts
+  atomik: ${ATOMIK_PATH:-../Atomik}
+  sc: ${SUPERCRITICAL_PATH:-../Supercritical}
+
+services:
+  gateway:
+    environment:
+      MATERIAL_COMMENT_POLICY: /destinations/issue-comment-destination.json
+    volumes:
+      - comment-key:/comment
+      - ${SUPERCRITICAL_PATH:-../Supercritical}/examples/atomik:/destinations:ro
+
+  # Shares the gateway's network: the private worker port on loopback, plus GitHub and Cerebras.
+  dispatcher:
+    build: !override
+      context: .
+      target: supercritical-live
+      additional_contexts: *contexts
+    entrypoint: [/material]
+    command: [dispatcher]
+    network_mode: service:gateway
+    restart: unless-stopped
+    depends_on:
+      gateway: {condition: service_healthy, restart: true}
+    # Node and Tokio threads count against the PID limit.
+    mem_limit: 512m
+    pids_limit: 256
+    tmpfs: !override ["/tmp:mode=1777,size=64m"]
+    volumes: !override
+      - data:/data
+      - grant:/grant:ro
+      - ${SUPERCRITICAL_PATH:-../Supercritical}/demo/telemetry:/telemetry:ro
+    environment: !override
+      SUPERCRITICAL_DB_PATH: /data/intake.db
+      SUPERCRITICAL_PI_PACKAGE: /pi/node_modules/@earendil-works/pi-coding-agent
+      CEREBRAS_API_KEY: ${CEREBRAS_API_KEY:?load the Cerebras key into this shell}
+      SUPERCRITICAL_GITHUB_REPO: ${MATERIAL_GITHUB_REPO:?set the GitHub owner/repo}
+      SUPERCRITICAL_GITHUB_READ_TOKEN: ${SUPERCRITICAL_GITHUB_READ_TOKEN:?set a GitHub token that can read issues}
+      SUPERCRITICAL_TELEMETRY_PATH: /telemetry/checkout-errors-by-release.json
+      SUPERCRITICAL_COMMENT_DESTINATION: supercritical-issue-comment@1
+
+  # The only service with the GitHub write token. Reachable only on the gateway's loopback.
+  publisher:
+    <<: *hardening
+    build:
+      context: .
+      target: supercritical
+      additional_contexts: *contexts
+    command: [publisher]
+    restart: unless-stopped
+    network_mode: service:gateway
+    depends_on:
+      gateway: {condition: service_healthy, restart: true}
+    mem_limit: 32m
+    volumes: [comment-key:/comment:ro, comments:/data]
+    environment:
+      SUPERCRITICAL_DB_PATH: /data/publisher.db
+      SUPERCRITICAL_GITHUB_REPO: ${MATERIAL_GITHUB_REPO:?set the GitHub owner/repo}
+      SUPERCRITICAL_GITHUB_COMMENT_TOKEN: ${SUPERCRITICAL_GITHUB_COMMENT_TOKEN:?set a GitHub token that can comment on issues}
+      SUPERCRITICAL_COMMENT_DESTINATION: supercritical-issue-comment@1
+
+  # Atomik's outbox sender signs each comment message and delivers it to the publisher.
+  outbox:
+    <<: *hardening
+    build:
+      context: .
+      target: gateway
+      additional_contexts: *contexts
+    command: [outbox-send]
+    restart: unless-stopped
+    stop_signal: SIGINT
+    network_mode: service:gateway
+    depends_on:
+      gateway: {condition: service_healthy, restart: true}
+      publisher: {condition: service_started}
+    mem_limit: 32m
+    volumes: [registry:/registry, comment-key:/comment:ro]
+
+volumes:
+  comment-key:
+  comments:
